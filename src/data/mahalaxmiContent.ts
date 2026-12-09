@@ -409,7 +409,7 @@ export const COMPANY_OFFICES = [
     label: "Head Office (GST Verified)",
     location: "Nagpur, Maharashtra",
     address:
-      "Plot No 61, Tribhuwan Co, Behind Dixit Nagar, Nagpur, Maharashtra, India",
+      "New Indora Jaripatka Road, Near Jetwan Buddha Vihar, Bansod Complex, Nagpur - 440014, Maharashtra, India",
   },
   {
     label: "Manufacturing Unit",

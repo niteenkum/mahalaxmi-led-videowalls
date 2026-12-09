@@ -15,7 +15,7 @@ import {
 import { COMPANY_OFFICES, CONTACT_INFO } from "@/data/mahalaxmiContent";
 
 const MAP_QUERIES = [
-  "Dixit+Nagar,+Nagpur,+Maharashtra,+India",
+  "New+Indora+Jaripatka+Road,+Near+Jetwan+Buddha+Vihar,+Bansod+Complex,+Nagpur+440014,+Maharashtra,+India",
   "Ahmedabad,+Gujarat+382430,+India",
   "Davangere,+Karnataka+577001,+India",
 ];
