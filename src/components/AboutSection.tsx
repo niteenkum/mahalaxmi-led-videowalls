@@ -115,23 +115,29 @@ export default function AboutSection() {
             </p>
           </div>
 
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 md:grid-cols-3">
+          <div className="mt-10 grid gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
             {VISIONARIES_TEAM.map((member, i) => (
               <div
                 key={member.name}
-                className="group relative overflow-hidden rounded-3xl border border-t-border bg-t-surface p-6 transition-all duration-300 hover:-translate-y-1.5 hover:border-t-accent hover:bg-t-card hover:shadow-xl"
+                className="group relative flex flex-col overflow-hidden rounded-3xl border border-t-border bg-t-surface p-6 transition-all duration-300 hover:-translate-y-1.5 hover:border-t-accent hover:bg-t-card hover:shadow-xl"
               >
                 <span className="pointer-events-none absolute inset-x-0 top-0 h-1 scale-x-0 bg-t-accent transition-transform duration-300 origin-left group-hover:scale-x-100" />
                 <div className="flex items-center justify-between">
-                  <div className="relative h-16 w-16 overflow-hidden rounded-full border-2 border-t-accent bg-t-card shadow-sm transition group-hover:scale-105">
-                    <Image
-                      src={member.image}
-                      alt={member.name}
-                      fill
-                      className="object-cover object-top"
-                      sizes="64px"
-                    />
-                  </div>
+                  {member.image ? (
+                    <div className="relative h-16 w-16 overflow-hidden rounded-full border-2 border-t-accent bg-t-card shadow-sm transition group-hover:scale-105">
+                      <Image
+                        src={member.image}
+                        alt={member.name}
+                        fill
+                        className="object-cover object-top"
+                        sizes="64px"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-t-accent bg-t-accent font-display text-lg font-bold text-t-accent-fg shadow-sm transition group-hover:scale-105">
+                      {member.initials}
+                    </div>
+                  )}
                   <span className="font-mono text-[11px] font-bold text-t-muted">
                     0{i + 1}
                   </span>
@@ -140,10 +146,10 @@ export default function AboutSection() {
                 <h4 className="font-display mt-6 text-base font-bold text-t-ink">
                   {member.name}
                 </h4>
-                <p className="mt-1 font-mono text-xs font-bold text-t-accent">
+                <p className="mt-1 font-mono text-xs font-bold leading-snug text-t-accent">
                   {member.role}
                 </p>
-                <p className="mt-2 border-t border-t-border pt-2.5 text-[11px] text-t-muted">
+                <p className="mt-3 border-t border-t-border pt-3 text-xs leading-relaxed text-t-muted">
                   {member.department}
                 </p>
               </div>

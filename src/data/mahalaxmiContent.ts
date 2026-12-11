@@ -46,7 +46,7 @@ export interface VisionaryMember {
   role: string;
   initials: string;
   department: string;
-  image: string;
+  image?: string;
 }
 
 export const PRODUCTS_DATA: ProductItem[] = [
@@ -383,24 +383,40 @@ export const MATERIAL_SCIENCE_PILLARS: MaterialPillar[] = [
 export const VISIONARIES_TEAM: VisionaryMember[] = [
   {
     name: "Ramandeep Singh",
-    role: "Founder & CEO",
+    role: "Founder & Chief Executive Officer (CEO)",
     initials: "RS",
-    department: "Executive Leadership",
+    department:
+      "Leads the company's overall vision, business strategy, growth, and key decision-making.",
     image: "/images/team-ramandeep.jpg",
   },
   {
     name: "Rita Chinchghare",
-    role: "Managing Head",
+    role: "Managing Director (MD)",
     initials: "RC",
-    department: "Operations & Delivery",
+    department:
+      "Oversees business operations, management, strategic planning, and organizational development.",
     image: "/images/team-rita.jpg",
   },
   {
-    name: "G. Suresh Balkrishna",
-    role: "Account Head",
-    initials: "SB",
-    department: "Finance & Enterprise Accounts",
-    image: "/images/team-suresh.jpg",
+    name: "CA Mithilesh",
+    role: "Chief Financial Officer (CFO)",
+    initials: "CM",
+    department:
+      "Manages financial planning, budgeting, accounting, financial reporting, and compliance.",
+  },
+  {
+    name: "A. N. Satpute",
+    role: "Chief Technology Officer (CTO)",
+    initials: "AS",
+    department:
+      "Leads technology strategy, technical operations, system development, and innovation.",
+  },
+  {
+    name: "Vikramjeet Singh",
+    role: "Senior Technical Engineer",
+    initials: "VS",
+    department:
+      "Handles technical installations, maintenance, troubleshooting, and on-site technical support.",
   },
 ];
 
