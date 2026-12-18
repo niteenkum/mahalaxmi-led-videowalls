@@ -44,3 +44,17 @@ export async function isAdminAuthenticated(): Promise<boolean> {
   const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
   return verifySessionToken(token);
 }
+
+export async function getAuthenticatedEmail(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+  if (!verifySessionToken(token) || !token) return null;
+  try {
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[0], "base64url").toString("utf8")
+    ) as { email?: string };
+    return payload.email ?? null;
+  } catch {
+    return null;
+  }
+}

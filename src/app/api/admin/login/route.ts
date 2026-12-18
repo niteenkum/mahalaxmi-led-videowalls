@@ -4,6 +4,7 @@ import {
   createSessionToken,
   verifyCredentials,
 } from "@/lib/adminAuth";
+import { verifyApprovedMember } from "@/lib/crmStore";
 
 export async function POST(request: Request) {
   try {
@@ -15,14 +16,20 @@ export async function POST(request: Request) {
     const email = body.email ?? "";
     const password = body.password ?? "";
 
-    if (!verifyCredentials(email, password)) {
+    let valid = verifyCredentials(email, password);
+    if (!valid) {
+      const member = await verifyApprovedMember(email, password);
+      valid = member !== null;
+    }
+
+    if (!valid) {
       return NextResponse.json(
-        { error: "Invalid email or password" },
+        { error: "Invalid email or password (or pending approval)" },
         { status: 401 }
       );
     }
 
-    const token = createSessionToken(email);
+    const token = createSessionToken(email.trim().toLowerCase());
     const res = NextResponse.json({ authenticated: true });
     res.cookies.set(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,

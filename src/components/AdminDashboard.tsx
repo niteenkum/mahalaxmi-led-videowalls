@@ -113,6 +113,12 @@ export default function AdminDashboard() {
 
           <div className="flex items-center gap-2.5">
             <ThemeSwitcher />
+            <Link
+              href="/admin/crm"
+              className="inline-flex items-center gap-1.5 rounded-full border border-t-accent/40 bg-t-accent/10 px-4 py-2 text-xs font-semibold text-t-accent transition hover:bg-t-accent hover:text-t-accent-fg"
+            >
+              Open LED CRM →
+            </Link>
             <button
               type="button"
               onClick={fetchInquiries}
