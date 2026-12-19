@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
 import {
   listCatalog,
+  listCatalogShares,
   listLeads,
   listMembers,
   listOrders,
@@ -14,13 +15,13 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const [leads, quotations, orders, tickets, catalog, members] = await Promise.all([
+    const [leads, quotations, orders, tickets, catalog, catalogShares] = await Promise.all([
       listLeads(),
       listQuotations(),
       listOrders(),
       listTickets(),
       listCatalog(),
-      listMembers(),
+      listCatalogShares(),
     ]);
     return NextResponse.json({
       leads,
@@ -28,7 +29,7 @@ export async function GET() {
       orders,
       tickets,
       catalog,
-      members,
+      catalogShares,
     });
   } catch (err) {
     console.error("GET /api/crm/overview failed:", err);

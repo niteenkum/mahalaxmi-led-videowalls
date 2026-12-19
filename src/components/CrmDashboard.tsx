@@ -22,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Share2,
   Trash2,
   Truck,
   Users,
@@ -35,6 +36,7 @@ import {
   type LedCatalogItem,
 } from "@/data/crmCatalog";
 import type {
+  CrmCatalogShare,
   CrmComment,
   CrmLead,
   CrmOrder,
@@ -88,6 +90,12 @@ export default function CrmDashboard() {
   const [orders, setOrders] = useState<CrmOrder[]>([]);
   const [tickets, setTickets] = useState<CrmTicket[]>([]);
   const [catalog, setCatalog] = useState<LedCatalogItem[]>([]);
+  const [catalogShares, setCatalogShares] = useState<CrmCatalogShare[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [shareTitle, setShareTitle] = useState("");
+  const [shareNotice, setShareNotice] = useState<{ url: string; reused: boolean } | null>(null);
+  const [sharesDrawerOpen, setSharesDrawerOpen] = useState(false);
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [activeLead, setActiveLead] = useState<CrmLead | null>(null);
   const [leadComments, setLeadComments] = useState<CrmComment[]>([]);
@@ -370,6 +378,7 @@ export default function CrmDashboard() {
       setOrders(data.orders ?? []);
       setTickets(data.tickets ?? []);
       setCatalog(data.catalog ?? []);
+      setCatalogShares(data.catalogShares ?? []);
       if (inqRes.ok) {
         const inqData = await inqRes.json();
         setInquiries(inqData.inquiries ?? []);
@@ -674,6 +683,51 @@ export default function CrmDashboard() {
       prev.map((c) => (c.id === id ? { ...c, ratePerSqFt: rate } : c))
     );
     setEditingRateId(null);
+  }
+
+  const toggleProductSelect = (id: string) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+    setShareNotice(null);
+  };
+
+  const copyShareLink = (id: string) => {
+    const url = `${window.location.origin}/catalog/${id}`;
+    navigator.clipboard.writeText(url);
+    setCopiedShareId(id);
+    setTimeout(() => setCopiedShareId(null), 2000);
+  };
+
+  async function handleCreateOrReuseShare() {
+    if (selectedProductIds.length === 0) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/crm/catalog-shares", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productIds: selectedProductIds, title: shareTitle }),
+      });
+      const data = (await res.json()) as { share?: CrmCatalogShare; reused?: boolean };
+      if (res.ok && data.share) {
+        const url = `${window.location.origin}/catalog/${data.share.id}`;
+        navigator.clipboard.writeText(url);
+        setShareNotice({ url, reused: Boolean(data.reused) });
+        if (!data.reused) {
+          setCatalogShares((prev) => [data.share!, ...prev]);
+        }
+        setShareTitle("");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteShare(id: string) {
+    await fetch(`/api/crm/catalog-shares?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    setCatalogShares((prev) => prev.filter((s) => s.id !== id));
   }
 
   async function handleInquiryStatus(id: string, status: InquiryStatus) {
@@ -2324,9 +2378,14 @@ export default function CrmDashboard() {
                   ))}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-t-muted hidden sm:inline">
-                    Click any card to view or edit
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSharesDrawerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-t-border bg-t-card px-3.5 py-2 text-xs font-semibold hover:border-t-accent cursor-pointer"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-t-accent" />
+                    Shared Links ({catalogShares.length})
+                  </button>
                   <button
                     onClick={() => openProductModal()}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-t-accent px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
@@ -2337,14 +2396,75 @@ export default function CrmDashboard() {
                 </div>
               </div>
 
+              {/* Multi-Select Share Action Bar */}
+              {(selectedProductIds.length > 0 || shareNotice) && (
+                <div className="rounded-2xl border border-t-accent/40 bg-t-card p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+                    <span className="rounded-full bg-t-accent/15 text-t-accent px-3 py-1 text-xs font-bold">
+                      {selectedProductIds.length} Selected
+                    </span>
+                    <input
+                      placeholder="Optional showcase title (e.g. Outdoor Hoarding Options)"
+                      value={shareTitle}
+                      onChange={(e) => setShareTitle(e.target.value)}
+                      className="flex-1 min-w-[200px] rounded-lg border border-t-border bg-t-surface px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={saving || selectedProductIds.length === 0}
+                      onClick={handleCreateOrReuseShare}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-t-accent px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      {saving ? "Generating..." : "Get Shareable Link"}
+                    </button>
+                    {selectedProductIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedProductIds([]);
+                          setShareNotice(null);
+                        }}
+                        className="rounded-lg border border-t-border px-3 py-2 text-xs text-t-muted hover:text-t-text cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {shareNotice && (
+                    <div className="w-full pt-2 border-t border-t-border/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-emerald-400 font-semibold">
+                        {shareNotice.reused
+                          ? "Exact combination already existed — existing link reused & copied!"
+                          : "New shareable product link created & copied!"}
+                      </span>
+                      <a
+                        href={shareNotice.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-t-accent hover:underline"
+                      >
+                        {shareNotice.url} →
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {catalog
                   .filter((c) => catalogFilter === "All" || c.environment === catalogFilter)
-                  .map((c) => (
+                  .map((c) => {
+                    const isSelected = selectedProductIds.includes(c.id);
+                    return (
                     <div
                       key={c.id}
                       onClick={() => openProductModal(c)}
-                      className="rounded-2xl border border-t-border bg-t-card overflow-hidden flex flex-col cursor-pointer hover:border-t-accent transition group"
+                      className={`rounded-2xl border bg-t-card overflow-hidden flex flex-col cursor-pointer transition group ${
+                        isSelected ? "border-t-accent ring-1 ring-t-accent" : "border-t-border hover:border-t-accent"
+                      }`}
                     >
                       {c.photoUrl && (
                         <div className="relative h-40 w-full bg-black/40 border-b border-t-border overflow-hidden">
@@ -2354,6 +2474,21 @@ export default function CrmDashboard() {
                             className="h-full w-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                             loading="lazy"
                           />
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleProductSelect(c.id);
+                            }}
+                            className={`absolute top-2.5 left-2.5 h-6 w-6 rounded-md border flex items-center justify-center text-xs font-bold transition cursor-pointer ${
+                              isSelected
+                                ? "bg-t-accent border-t-accent text-white"
+                                : "bg-black/60 border-white/40 text-white hover:bg-black/80"
+                            }`}
+                            title="Select for shareable link"
+                          >
+                            {isSelected ? "✓" : ""}
+                          </button>
                           {c.photos && c.photos.length > 1 && (
                             <span className="absolute bottom-2 right-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-mono font-semibold text-white">
                               +{c.photos.length - 1} photos
@@ -2414,8 +2549,122 @@ export default function CrmDashboard() {
                       </div>
                       </div>
                     </div>
-                  ))}
+                  );})}
               </div>
+
+              {/* SAVED SHAREABLE PRODUCT LINKS DRAWER */}
+              {sharesDrawerOpen && (
+                <div
+                  onClick={() => setSharesDrawerOpen(false)}
+                  className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-xl bg-t-card border-l border-t-border h-full overflow-y-auto p-6 space-y-4 shadow-2xl"
+                  >
+                    <div className="flex items-center justify-between border-b border-t-border pb-4">
+                      <div>
+                        <h2 className="text-base font-bold flex items-center gap-2">
+                          <Share2 className="h-4 w-4 text-t-accent" />
+                          Saved Product Share Links ({catalogShares.length})
+                        </h2>
+                        <p className="text-[11px] text-t-muted">
+                          Unique combinations are deduplicated automatically to keep your database clean
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSharesDrawerOpen(false)}
+                        className="p-1.5 rounded-lg text-t-muted hover:text-t-text cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      {catalogShares.map((s) => {
+                        const names = s.productIds
+                          .map((pid) => catalog.find((c) => c.id === pid)?.name ?? pid)
+                          .join(", ");
+                        return (
+                          <div
+                            key={s.id}
+                            className="rounded-xl border border-t-border bg-t-surface p-4 space-y-2.5 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-sm text-t-text">{s.title}</p>
+                                <p className="text-[11px] text-t-muted mt-0.5 line-clamp-2">
+                                  {names}
+                                </p>
+                              </div>
+                              <span className="rounded-full bg-t-card border border-t-border px-2 py-0.5 text-[10px] font-mono shrink-0">
+                                {s.productIds.length} models
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-t-border/60">
+                              <span className="font-mono text-[11px] text-t-muted">
+                                /catalog/{s.id}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => copyShareLink(s.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-t-border bg-t-card px-2.5 py-1 text-[11px] font-medium hover:border-t-accent cursor-pointer"
+                                >
+                                  {copiedShareId === s.id ? (
+                                    <>
+                                      <Check className="h-3 w-3 text-emerald-400" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-3 w-3" />
+                                      Copy
+                                    </>
+                                  )}
+                                </button>
+                                <Link
+                                  href={`/catalog/${s.id}`}
+                                  target="_blank"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-t-border bg-t-card px-2.5 py-1 text-[11px] font-medium hover:border-t-accent"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Open
+                                </Link>
+                                <a
+                                  href={`https://wa.me/?text=${encodeURIComponent(
+                                    `Check out Mahalaxmi LED Video Walls (${s.title}): ${typeof window !== "undefined" ? window.location.origin : ""}/catalog/${s.id}`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/20 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-400 hover:bg-emerald-600/30"
+                                >
+                                  WA
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteShare(s.id)}
+                                  className="p-1.5 rounded-lg border border-t-border text-t-muted hover:text-red-400 hover:border-red-400/50 cursor-pointer"
+                                  title="Delete share link"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {catalogShares.length === 0 && (
+                        <div className="rounded-xl border border-dashed border-t-border py-10 text-center text-xs text-t-muted">
+                          No shareable product links yet. Select products using the checkbox on any card and click &quot;Get Shareable Link&quot;.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

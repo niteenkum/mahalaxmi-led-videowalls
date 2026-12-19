@@ -2,6 +2,14 @@ import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
 import { LED_CRM_CATALOG, type LedCatalogItem } from "@/data/crmCatalog";
 
+export interface CrmCatalogShare {
+  id: string;
+  title: string;
+  productIds: string[];
+  comboHash: string;
+  createdAt: string;
+}
+
 export interface CrmComment {
   id: string;
   entityType: "lead" | "quote" | "order" | "ticket";
@@ -276,6 +284,16 @@ export async function ensureCrmTables(): Promise<void> {
       entity_id TEXT NOT NULL,
       author_email TEXT NOT NULL,
       body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS crm_catalog_shares (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      product_ids_json TEXT NOT NULL,
+      combo_hash TEXT UNIQUE NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
@@ -939,4 +957,80 @@ export async function createComment(input: {
     body: String(r.body),
     createdAt: new Date(String(r.created_at)).toISOString(),
   };
+}
+
+/* ---------- SHAREABLE PRODUCT CATALOG LINKS (DEDUPED BY COMBO) ---------- */
+function mapShareRow(r: Record<string, unknown>): CrmCatalogShare {
+  let productIds: string[] = [];
+  try {
+    const parsed = JSON.parse(String(r.product_ids_json ?? "[]"));
+    if (Array.isArray(parsed)) productIds = parsed.map(String);
+  } catch {
+    productIds = [];
+  }
+  return {
+    id: String(r.id),
+    title: String(r.title ?? ""),
+    productIds,
+    comboHash: String(r.combo_hash),
+    createdAt: new Date(String(r.created_at)).toISOString(),
+  };
+}
+
+export async function listCatalogShares(): Promise<CrmCatalogShare[]> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`SELECT * FROM crm_catalog_shares ORDER BY created_at DESC`;
+  return rows.map((r) => mapShareRow(r as Record<string, unknown>));
+}
+
+export async function getCatalogShareById(id: string): Promise<CrmCatalogShare | null> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`SELECT * FROM crm_catalog_shares WHERE id = ${id} LIMIT 1`;
+  if (rows.length === 0) return null;
+  return mapShareRow(rows[0] as Record<string, unknown>);
+}
+
+export async function createOrReuseCatalogShare(input: {
+  productIds: string[];
+  title?: string;
+}): Promise<{ share: CrmCatalogShare; reused: boolean }> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const uniqueSorted = Array.from(new Set(input.productIds.map((x) => x.trim()).filter(Boolean))).sort();
+  const comboHash = crypto
+    .createHash("sha256")
+    .update(uniqueSorted.join("|"))
+    .digest("hex")
+    .slice(0, 24);
+
+  const existing = await sql`
+    SELECT * FROM crm_catalog_shares WHERE combo_hash = ${comboHash} LIMIT 1
+  `;
+  if (existing.length > 0) {
+    return {
+      share: mapShareRow(existing[0] as Record<string, unknown>),
+      reused: true,
+    };
+  }
+
+  const id = `cat_${Math.random().toString(36).slice(2, 8)}${String(Date.now()).slice(-4)}`;
+  const title = (input.title ?? "").trim() || `LED Showcase (${uniqueSorted.length} Models)`;
+  const rows = await sql`
+    INSERT INTO crm_catalog_shares (id, title, product_ids_json, combo_hash)
+    VALUES (${id}, ${title}, ${JSON.stringify(uniqueSorted)}, ${comboHash})
+    RETURNING *
+  `;
+  return {
+    share: mapShareRow(rows[0] as Record<string, unknown>),
+    reused: false,
+  };
+}
+
+export async function deleteCatalogShare(id: string): Promise<boolean> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`DELETE FROM crm_catalog_shares WHERE id = ${id} RETURNING id`;
+  return rows.length > 0;
 }
