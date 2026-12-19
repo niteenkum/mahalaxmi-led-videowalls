@@ -44,8 +44,17 @@ import type {
   OrderStage,
   TicketStatus,
 } from "@/lib/crmStore";
+import type { Inquiry, InquiryStatus } from "@/lib/inquiriesStore";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 
-type CrmTab = "overview" | "leads" | "quotes" | "orders" | "tickets" | "catalog";
+type CrmTab =
+  | "overview"
+  | "leads"
+  | "quotes"
+  | "orders"
+  | "tickets"
+  | "catalog"
+  | "inquiries";
 
 const INR = (n: number) =>
   new Intl.NumberFormat("en-IN", {
@@ -79,6 +88,7 @@ export default function CrmDashboard() {
   const [orders, setOrders] = useState<CrmOrder[]>([]);
   const [tickets, setTickets] = useState<CrmTicket[]>([]);
   const [catalog, setCatalog] = useState<LedCatalogItem[]>([]);
+  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [activeLead, setActiveLead] = useState<CrmLead | null>(null);
   const [leadComments, setLeadComments] = useState<CrmComment[]>([]);
   const [commentText, setCommentText] = useState("");
@@ -345,7 +355,10 @@ export default function CrmDashboard() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/crm/overview", { cache: "no-store" });
+      const [res, inqRes] = await Promise.all([
+        fetch("/api/crm/overview", { cache: "no-store" }),
+        fetch("/api/inquiries", { cache: "no-store" }),
+      ]);
       if (res.status === 401) {
         router.push("/admin/login");
         return;
@@ -357,6 +370,10 @@ export default function CrmDashboard() {
       setOrders(data.orders ?? []);
       setTickets(data.tickets ?? []);
       setCatalog(data.catalog ?? []);
+      if (inqRes.ok) {
+        const inqData = await inqRes.json();
+        setInquiries(inqData.inquiries ?? []);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error loading CRM");
     } finally {
@@ -659,6 +676,37 @@ export default function CrmDashboard() {
     setEditingRateId(null);
   }
 
+  async function handleInquiryStatus(id: string, status: InquiryStatus) {
+    await fetch(`/api/inquiries/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    setInquiries((prev) => prev.map((i) => (i.id === id ? { ...i, status } : i)));
+  }
+
+  async function handleDeleteInquiry(id: string) {
+    await fetch(`/api/inquiries/${encodeURIComponent(id)}`, { method: "DELETE" });
+    setInquiries((prev) => prev.filter((i) => i.id !== id));
+  }
+
+  async function handleConvertInquiryToLead(inq: Inquiry) {
+    await fetch("/api/crm/leads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clientName: inq.name,
+        phone: inq.phone,
+        email: inq.email,
+        requirement: `${inq.category}: ${inq.message}`.trim(),
+        stage: "new",
+      }),
+    });
+    await handleInquiryStatus(inq.id, "contacted");
+    await loadAll();
+    selectTab("leads");
+  }
+
   const pipelineValue = leads
     .filter((l) => l.stage !== "lost")
     .reduce((acc, l) => acc + l.estimatedValue, 0);
@@ -787,13 +835,29 @@ export default function CrmDashboard() {
             <p className="px-3 pt-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-t-muted">
               Admin Controls
             </p>
-            <Link
-              href="/admin"
-              className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-t-muted hover:text-t-text hover:bg-t-surface transition"
+            <button
+              type="button"
+              onClick={() => selectTab("inquiries")}
+              className={`w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition cursor-pointer ${
+                tab === "inquiries"
+                  ? "bg-t-accent text-white shadow-sm"
+                  : "text-t-muted hover:text-t-text hover:bg-t-surface"
+              }`}
             >
-              <LayoutDashboard className="h-4 w-4" />
-              Website Inquiries &amp; Theme
-            </Link>
+              <span className="flex items-center gap-2.5">
+                <LayoutDashboard className="h-4 w-4" />
+                Website Inquiries &amp; Theme
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-mono ${
+                  tab === "inquiries"
+                    ? "bg-white/20 text-white"
+                    : "bg-t-surface text-t-muted border border-t-border"
+                }`}
+              >
+                {inquiries.length}
+              </span>
+            </button>
             <Link
               href="/"
               target="_blank"
@@ -833,7 +897,7 @@ export default function CrmDashboard() {
             </button>
             <div>
               <h1 className="font-display text-base sm:text-lg font-bold tracking-tight">
-                {activeNav.label}
+                {tab === "inquiries" ? "Website Inquiries & Theme" : activeNav.label}
               </h1>
               <p className="text-[11px] text-t-muted">
                 Nagpur HO • Ahmedabad Unit • Karnataka Branch
@@ -2351,6 +2415,92 @@ export default function CrmDashboard() {
                       </div>
                     </div>
                   ))}
+              </div>
+            </div>
+          )}
+
+          {/* WEBSITE INQUIRIES & THEME */}
+          {tab === "inquiries" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-t-border bg-t-card p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-bold">Website Theme Appearance</h2>
+                  <p className="text-xs text-t-muted">
+                    Switch the live color theme across the public Mahalaxmi website
+                  </p>
+                </div>
+                <ThemeSwitcher />
+              </div>
+
+              <div className="rounded-2xl border border-t-border bg-t-card overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-t-border text-[10px] font-bold uppercase tracking-wider text-t-muted">
+                      <th className="py-3.5 px-4">Name &amp; Contact</th>
+                      <th className="py-3.5 px-4">Category &amp; Message</th>
+                      <th className="py-3.5 px-4 text-center">Status</th>
+                      <th className="py-3.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-t-border/60">
+                    {inquiries.map((inq) => (
+                      <tr key={inq.id} className="hover:bg-t-surface/60 transition">
+                        <td className="py-3.5 px-4">
+                          <p className="font-bold text-t-text">{inq.name}</p>
+                          <p className="text-[11px] text-t-muted font-mono">
+                            {inq.phone} {inq.email ? `• ${inq.email}` : ""}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 max-w-md">
+                          <span className="inline-block rounded-md bg-t-surface border border-t-border px-2 py-0.5 text-[10px] font-semibold mb-1">
+                            {inq.category}
+                          </span>
+                          <p className="text-t-muted line-clamp-2">{inq.message || "—"}</p>
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <select
+                            value={inq.status}
+                            onChange={(e) =>
+                              handleInquiryStatus(inq.id, e.target.value as InquiryStatus)
+                            }
+                            className="rounded-lg border border-t-border bg-t-surface px-2.5 py-1.5 text-xs uppercase font-medium"
+                          >
+                            <option value="new">new</option>
+                            <option value="contacted">contacted</option>
+                            <option value="quoted">quoted</option>
+                            <option value="closed">closed</option>
+                          </select>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleConvertInquiryToLead(inq)}
+                              className="rounded-lg border border-t-accent/40 bg-t-accent/10 px-2.5 py-1 text-[11px] font-semibold text-t-accent hover:bg-t-accent hover:text-white transition cursor-pointer"
+                            >
+                              Move to Leads →
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteInquiry(inq.id)}
+                              className="p-1.5 rounded-lg border border-t-border text-t-muted hover:text-red-400 hover:border-red-400/50 cursor-pointer"
+                              title="Delete inquiry"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {inquiries.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="py-12 text-center text-xs text-t-muted">
+                          No website inquiries yet. Contact Us form submissions will appear here.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

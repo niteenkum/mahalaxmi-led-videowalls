@@ -1,14 +1,14 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
-import AdminDashboard from "@/components/AdminDashboard";
+import CrmDashboard from "@/components/CrmDashboard";
 
 async function ProtectedAdmin() {
   const authed = await isAdminAuthenticated();
   if (!authed) {
     redirect("/admin/login");
   }
-  return <AdminDashboard />;
+  return <CrmDashboard />;
 }
 
 export default function AdminPage() {
