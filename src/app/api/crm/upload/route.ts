@@ -64,9 +64,7 @@ export async function POST(req: Request) {
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
     console.error("POST /api/crm/upload failed:", err);
-    return NextResponse.json(
-      { error: "Failed to upload image" },
-      { status: 500 }
-    );
+    const msg = err instanceof Error ? err.message : "Failed to upload image";
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

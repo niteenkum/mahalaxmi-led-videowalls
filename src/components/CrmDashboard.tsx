@@ -267,18 +267,86 @@ export default function CrmDashboard() {
     setProductModalOpen(true);
   };
 
+  const compressImageFile = (file: File): Promise<File> =>
+    new Promise((resolve) => {
+      if (file.size <= 750 * 1024 || typeof document === "undefined") {
+        resolve(file);
+        return;
+      }
+      const img = new window.Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        const maxDim = 1600;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const base = file.name.replace(/\.[^.]+$/, "") || "photo";
+            resolve(new File([blob], `${base}.jpg`, { type: "image/jpeg" }));
+          },
+          "image/jpeg",
+          0.84
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve(file);
+      };
+      img.src = objUrl;
+    });
+
+  const uploadSingleImage = async (
+    file: File,
+    folder: "leads" | "orders" | "tickets" | "catalog"
+  ): Promise<string> => {
+    const readyFile = await compressImageFile(file);
+    const fd = new FormData();
+    fd.append("file", readyFile);
+    fd.append("folder", folder);
+    const res = await fetch("/api/crm/upload", { method: "POST", body: fd });
+    const raw = await res.text();
+    let data: { url?: string; error?: string } = {};
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = { error: raw || `HTTP ${res.status}` };
+    }
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return data.url;
+  };
+
   const uploadMultipleCatalogPhotos = async (files: FileList) => {
     setUploading(true);
+    setError("");
     try {
       const uploadedUrls: string[] = [];
       for (const file of Array.from(files)) {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("folder", "catalog");
-        const res = await fetch("/api/crm/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Upload failed");
-        if (data.url) uploadedUrls.push(data.url);
+        const url = await uploadSingleImage(file, "catalog");
+        uploadedUrls.push(url);
       }
       if (uploadedUrls.length > 0) {
         setProductDraft((p) => {
@@ -344,14 +412,10 @@ export default function CrmDashboard() {
     onSuccess: (url: string) => void
   ) => {
     setUploading(true);
+    setError("");
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("folder", folder);
-      const res = await fetch("/api/crm/upload", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Upload failed");
-      onSuccess(data.url);
+      const url = await uploadSingleImage(file, folder);
+      onSuccess(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Image upload failed");
     } finally {
