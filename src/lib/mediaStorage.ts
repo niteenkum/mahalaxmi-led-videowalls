@@ -142,6 +142,11 @@ export async function uploadCrmImage(input: {
   if (getR2Config()) {
     return uploadToCloudflareR2(key, input.buffer, input.contentType);
   }
+  if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Cloudflare R2 credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, R2_PUBLIC_URL) are required in production."
+    );
+  }
   return uploadLocally(key, input.buffer);
 }
 

@@ -248,7 +248,12 @@ export async function ensureCrmTables(): Promise<void> {
   `;
   await sql`ALTER TABLE crm_catalog ADD COLUMN IF NOT EXISTS photos_json TEXT NOT NULL DEFAULT '[]'`;
 
+  const r2Public = process.env.R2_PUBLIC_URL?.trim()?.replace(/\/+$/, "");
+
   for (const item of LED_CRM_CATALOG) {
+    const defaultPhoto = r2Public
+      ? `${r2Public}/crm/catalog/${item.id}.jpg`
+      : `/images/catalog/${item.id}.jpg`;
     await sql`
       INSERT INTO crm_catalog (
         id, series, name, environment, pitch_mm, pitch_label, module_size_mm, cabinet_size_mm,
@@ -259,9 +264,14 @@ export async function ensureCrmTables(): Promise<void> {
         ${item.pitchLabel}, ${item.moduleSizeMm}, ${item.cabinetSizeMm}, ${item.lampBrand},
         ${item.brightnessNits}, ${item.refreshRateHz}, ${item.maxPowerWPerSqm},
         ${item.avgPowerWPerSqm}, ${item.weightKgPerSqm}, ${item.ratePerSqFt}, ${item.ipRating},
-        ${item.photoUrl || `/images/catalog/${item.id}.jpg`}
+        ${item.photoUrl || defaultPhoto}
       )
-      ON CONFLICT (id) DO UPDATE SET photo_url = EXCLUDED.photo_url
+      ON CONFLICT (id) DO UPDATE SET
+        photo_url = CASE
+          WHEN crm_catalog.photo_url = '' OR crm_catalog.photo_url LIKE '/images/catalog/%'
+          THEN EXCLUDED.photo_url
+          ELSE crm_catalog.photo_url
+        END
     `;
   }
 
