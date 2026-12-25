@@ -971,7 +971,7 @@ export default function CrmDashboard() {
     { id: "quotes", label: "Quotation Builder", icon: Calculator, badge: quotations.length },
     { id: "orders", label: "Production Orders", icon: Truck, badge: orders.length },
     { id: "tickets", label: "AMC & Service", icon: Wrench, badge: openTickets },
-    { id: "catalog", label: "LED Spec Catalog", icon: Cpu, badge: catalog.length },
+    { id: "catalog", label: "All Products", icon: Cpu, badge: catalog.length },
   ];
 
   const activeNav = navItems.find((n) => n.id === tab) ?? navItems[0];
