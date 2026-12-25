@@ -3,8 +3,8 @@ import { isAdminAuthenticated } from "@/lib/adminAuth";
 import {
   listCatalog,
   listCatalogShares,
+  listClients,
   listLeads,
-  listMembers,
   listOrders,
   listQuotations,
   listTickets,
@@ -15,8 +15,9 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const [leads, quotations, orders, tickets, catalog, catalogShares] = await Promise.all([
+    const [leads, clients, quotations, orders, tickets, catalog, catalogShares] = await Promise.all([
       listLeads(),
+      listClients(),
       listQuotations(),
       listOrders(),
       listTickets(),
@@ -25,6 +26,7 @@ export async function GET() {
     ]);
     return NextResponse.json({
       leads,
+      clients,
       quotations,
       orders,
       tickets,

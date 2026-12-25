@@ -2,6 +2,21 @@ import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
 import { LED_CRM_CATALOG, type LedCatalogItem } from "@/data/crmCatalog";
 
+export interface CrmClient {
+  id: string;
+  name: string;
+  company: string;
+  phone: string;
+  email: string;
+  city: string;
+  address: string;
+  gstin: string;
+  branch: string;
+  sourceLeadId: string;
+  notes: string;
+  createdAt: string;
+}
+
 export interface CrmCatalogShare {
   id: string;
   title: string;
@@ -304,6 +319,23 @@ export async function ensureCrmTables(): Promise<void> {
       title TEXT NOT NULL DEFAULT '',
       product_ids_json TEXT NOT NULL,
       combo_hash TEXT UNIQUE NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS crm_clients (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      company TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      gstin TEXT NOT NULL DEFAULT '',
+      branch TEXT NOT NULL DEFAULT 'Nagpur Head Office',
+      source_lead_id TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
@@ -1043,4 +1075,110 @@ export async function deleteCatalogShare(id: string): Promise<boolean> {
   const sql = getSql();
   const rows = await sql`DELETE FROM crm_catalog_shares WHERE id = ${id} RETURNING id`;
   return rows.length > 0;
+}
+
+/* ---------- CLIENTS & LEAD CONVERSION ---------- */
+function mapClientRow(r: Record<string, unknown>): CrmClient {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    company: String(r.company ?? ""),
+    phone: String(r.phone),
+    email: String(r.email ?? ""),
+    city: String(r.city ?? ""),
+    address: String(r.address ?? ""),
+    gstin: String(r.gstin ?? ""),
+    branch: String(r.branch ?? "Nagpur Head Office"),
+    sourceLeadId: String(r.source_lead_id ?? ""),
+    notes: String(r.notes ?? ""),
+    createdAt: new Date(String(r.created_at)).toISOString(),
+  };
+}
+
+export async function listClients(): Promise<CrmClient[]> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`SELECT * FROM crm_clients ORDER BY created_at DESC`;
+  return rows.map((r) => mapClientRow(r as Record<string, unknown>));
+}
+
+export async function createClient(
+  input: Omit<CrmClient, "id" | "createdAt">
+): Promise<CrmClient> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const id = `cli_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const rows = await sql`
+    INSERT INTO crm_clients (
+      id, name, company, phone, email, city, address, gstin, branch, source_lead_id, notes
+    ) VALUES (
+      ${id}, ${input.name.trim()}, ${input.company.trim()}, ${input.phone.trim()},
+      ${input.email.trim()}, ${input.city.trim()}, ${input.address.trim()},
+      ${input.gstin.trim().toUpperCase()}, ${input.branch}, ${input.sourceLeadId}, ${input.notes.trim()}
+    )
+    RETURNING *
+  `;
+  return mapClientRow(rows[0] as Record<string, unknown>);
+}
+
+export async function updateClient(
+  id: string,
+  input: Partial<Omit<CrmClient, "id" | "createdAt">>
+): Promise<CrmClient | null> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const existing = await sql`SELECT * FROM crm_clients WHERE id = ${id} LIMIT 1`;
+  if (existing.length === 0) return null;
+  const cur = mapClientRow(existing[0] as Record<string, unknown>);
+  const rows = await sql`
+    UPDATE crm_clients SET
+      name = ${(input.name ?? cur.name).trim()},
+      company = ${(input.company ?? cur.company).trim()},
+      phone = ${(input.phone ?? cur.phone).trim()},
+      email = ${(input.email ?? cur.email).trim()},
+      city = ${(input.city ?? cur.city).trim()},
+      address = ${(input.address ?? cur.address).trim()},
+      gstin = ${(input.gstin ?? cur.gstin).trim().toUpperCase()},
+      branch = ${input.branch ?? cur.branch},
+      notes = ${(input.notes ?? cur.notes).trim()}
+    WHERE id = ${id}
+    RETURNING *
+  `;
+  return mapClientRow(rows[0] as Record<string, unknown>);
+}
+
+export async function deleteClient(id: string): Promise<boolean> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`DELETE FROM crm_clients WHERE id = ${id} RETURNING id`;
+  return rows.length > 0;
+}
+
+export async function convertLeadToClient(leadId: string): Promise<CrmClient | null> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const existing = await sql`
+    SELECT * FROM crm_clients WHERE source_lead_id = ${leadId} LIMIT 1
+  `;
+  if (existing.length > 0) {
+    await sql`UPDATE crm_leads SET stage = 'won' WHERE id = ${leadId}`;
+    return mapClientRow(existing[0] as Record<string, unknown>);
+  }
+  const leadRows = await sql`SELECT * FROM crm_leads WHERE id = ${leadId} LIMIT 1`;
+  if (leadRows.length === 0) return null;
+  const l = leadRows[0];
+  const client = await createClient({
+    name: String(l.client_name),
+    company: String(l.company ?? ""),
+    phone: String(l.phone ?? ""),
+    email: String(l.email ?? ""),
+    city: String(l.city ?? ""),
+    address: "",
+    gstin: "",
+    branch: String(l.branch ?? "Nagpur Head Office"),
+    sourceLeadId: leadId,
+    notes: String(l.requirement ?? l.notes ?? ""),
+  });
+  await sql`UPDATE crm_leads SET stage = 'won' WHERE id = ${leadId}`;
+  return client;
 }
