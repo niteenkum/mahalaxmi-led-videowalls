@@ -50,6 +50,7 @@ import type {
 } from "@/lib/crmStore";
 import type { Inquiry, InquiryStatus } from "@/lib/inquiriesStore";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
+import ClientSelect from "@/components/ClientSelect";
 
 type CrmTab =
   | "overview"
@@ -92,6 +93,10 @@ export default function CrmDashboard() {
   const [clients, setClients] = useState<CrmClient[]>([]);
   const [clientDrawerOpen, setClientDrawerOpen] = useState(false);
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  // Which form opened the "New Client" drawer, so the new client gets selected there.
+  const [clientDrawerTarget, setClientDrawerTarget] = useState<"quote" | "order" | "ticket" | null>(null);
+  const [clientFormError, setClientFormError] = useState("");
+  const [historyClientId, setHistoryClientId] = useState<string | null>(null);
   const [clientForm, setClientForm] = useState({
     name: "",
     company: "",
@@ -175,9 +180,10 @@ export default function CrmDashboard() {
   const [quoteDrawerOpen, setQuoteDrawerOpen] = useState(false);
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
   const [quoteForm, setQuoteForm] = useState({
-    clientName: "",
-    company: "",
-    phone: "",
+    clientId: "",
+    leadId: "",
+    /** Name saved on an old quote that is not linked to a client yet. */
+    legacyClientName: "",
     processorCost: "25000",
     structureCost: "45000",
     installationCost: "20000",
@@ -188,9 +194,7 @@ export default function CrmDashboard() {
   >([{ productId: "outdoor-p6-kinglight", widthFt: "20", heightFt: "10", qty: "1" }]);
 
   const [orderForm, setOrderForm] = useState({
-    clientName: "",
-    company: "",
-    phone: "",
+    clientId: "",
     city: "",
     branch: BRANCH_LOCATIONS[0] as string,
     screenSpec: "",
@@ -200,7 +204,7 @@ export default function CrmDashboard() {
   });
 
   const [ticketForm, setTicketForm] = useState({
-    clientName: "",
+    clientId: "",
     siteLocation: "",
     screenModel: "",
     issueType: "AMC Visit" as CrmTicket["issueType"],
@@ -221,6 +225,9 @@ export default function CrmDashboard() {
     setTimeout(() => setCopiedQuoteId(null), 2000);
   };
   const [saving, setSaving] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
+  const [orderError, setOrderError] = useState("");
+  const [ticketError, setTicketError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [leadPhoto, setLeadPhoto] = useState("");
   const [orderPhoto, setOrderPhoto] = useState("");
@@ -486,9 +493,9 @@ export default function CrmDashboard() {
     if (q) {
       setEditingQuoteId(q.id);
       setQuoteForm({
-        clientName: q.clientName,
-        company: q.company,
-        phone: q.phone,
+        clientId: q.clientId,
+        leadId: q.leadId,
+        legacyClientName: q.clientId ? "" : q.clientName,
         processorCost: String(q.processorCost),
         structureCost: String(q.structureCost),
         installationCost: String(q.installationCost),
@@ -514,9 +521,9 @@ export default function CrmDashboard() {
     } else {
       setEditingQuoteId(null);
       setQuoteForm({
-        clientName: "",
-        company: "",
-        phone: "",
+        clientId: "",
+        leadId: "",
+        legacyClientName: "",
         processorCost: "25000",
         structureCost: "45000",
         installationCost: "20000",
@@ -531,6 +538,7 @@ export default function CrmDashboard() {
         },
       ]);
     }
+    setQuoteError("");
     setQuoteDrawerOpen(true);
   };
 
@@ -628,8 +636,9 @@ export default function CrmDashboard() {
 
   async function handleSaveQuote(e: React.FormEvent) {
     e.preventDefault();
-    if (!quoteForm.clientName.trim() || quoteCalc.computedItems.length === 0) return;
+    if (!quoteForm.clientId || quoteCalc.computedItems.length === 0) return;
     setSaving(true);
+    setQuoteError("");
     try {
       const itemsPayload = quoteCalc.computedItems.map(({ prod: _p, ...rest }) => {
         void _p;
@@ -637,9 +646,8 @@ export default function CrmDashboard() {
       });
       const payload = {
         id: editingQuoteId ?? undefined,
-        clientName: quoteForm.clientName,
-        company: quoteForm.company,
-        phone: quoteForm.phone,
+        clientId: quoteForm.clientId,
+        leadId: quoteForm.leadId,
         items: itemsPayload,
         processorCost: Number(quoteForm.processorCost) || 0,
         structureCost: Number(quoteForm.structureCost) || 0,
@@ -657,6 +665,9 @@ export default function CrmDashboard() {
       if (res.ok) {
         setQuoteDrawerOpen(false);
         await loadAll();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setQuoteError(data.error || "Failed to save quotation");
       }
     } finally {
       setSaving(false);
@@ -672,8 +683,9 @@ export default function CrmDashboard() {
 
   async function handleCreateOrder(e: React.FormEvent) {
     e.preventDefault();
-    if (!orderForm.clientName.trim() || !orderForm.screenSpec.trim()) return;
+    if (!orderForm.clientId || !orderForm.screenSpec.trim()) return;
     setSaving(true);
+    setOrderError("");
     try {
       const res = await fetch("/api/crm/orders", {
         method: "POST",
@@ -687,9 +699,7 @@ export default function CrmDashboard() {
       });
       if (res.ok) {
         setOrderForm({
-          clientName: "",
-          company: "",
-          phone: "",
+          clientId: "",
           city: "",
           branch: BRANCH_LOCATIONS[0],
           screenSpec: "",
@@ -700,6 +710,9 @@ export default function CrmDashboard() {
         setOrderPhoto("");
         setShowOrderForm(false);
         await loadAll();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setOrderError(data.error || "Failed to create order");
       }
     } finally {
       setSaving(false);
@@ -717,8 +730,9 @@ export default function CrmDashboard() {
 
   async function handleCreateTicket(e: React.FormEvent) {
     e.preventDefault();
-    if (!ticketForm.clientName.trim()) return;
+    if (!ticketForm.clientId) return;
     setSaving(true);
+    setTicketError("");
     try {
       const res = await fetch("/api/crm/tickets", {
         method: "POST",
@@ -727,7 +741,7 @@ export default function CrmDashboard() {
       });
       if (res.ok) {
         setTicketForm({
-          clientName: "",
+          clientId: "",
           siteLocation: "",
           screenModel: "",
           issueType: "AMC Visit",
@@ -738,6 +752,9 @@ export default function CrmDashboard() {
         setTicketPhoto("");
         setShowTicketForm(false);
         await loadAll();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setTicketError(data.error || "Failed to log ticket");
       }
     } finally {
       setSaving(false);
@@ -843,7 +860,13 @@ export default function CrmDashboard() {
     selectTab("leads");
   }
 
-  const openClientDrawer = (c?: CrmClient) => {
+  const openClientDrawer = (
+    c?: CrmClient,
+    target: "quote" | "order" | "ticket" | null = null,
+    prefillName = ""
+  ) => {
+    setClientDrawerTarget(target);
+    setClientFormError("");
     if (c) {
       setEditingClientId(c.id);
       setClientForm({
@@ -860,7 +883,7 @@ export default function CrmDashboard() {
     } else {
       setEditingClientId(null);
       setClientForm({
-        name: "",
+        name: prefillName,
         company: "",
         phone: "",
         email: "",
@@ -878,6 +901,7 @@ export default function CrmDashboard() {
     e.preventDefault();
     if (!clientForm.name.trim() || !clientForm.phone.trim()) return;
     setSaving(true);
+    setClientFormError("");
     try {
       const res = await fetch("/api/crm/clients", {
         method: editingClientId ? "PATCH" : "POST",
@@ -886,20 +910,88 @@ export default function CrmDashboard() {
           editingClientId ? { id: editingClientId, ...clientForm } : clientForm
         ),
       });
-      if (res.ok) {
-        setClientDrawerOpen(false);
-        await loadAll();
+      const data = (await res.json().catch(() => ({}))) as {
+        client?: CrmClient;
+        error?: string;
+      };
+      if (!res.ok || !data.client) {
+        setClientFormError(data.error || "Failed to save client");
+        return;
       }
+      const saved = data.client;
+      setClients((prev) =>
+        prev.some((c) => c.id === saved.id)
+          ? prev.map((c) => (c.id === saved.id ? saved : c))
+          : [saved, ...prev]
+      );
+      if (!editingClientId) selectClientInTarget(saved, clientDrawerTarget);
+      setClientDrawerOpen(false);
+      await loadAll();
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleDeleteClient(id: string) {
-    await fetch(`/api/crm/clients?id=${encodeURIComponent(id)}`, {
+  // Puts a freshly created client into the form that asked for it.
+  function selectClientInTarget(
+    c: CrmClient,
+    target: "quote" | "order" | "ticket" | null
+  ) {
+    if (target === "quote") {
+      setQuoteForm((f) => ({ ...f, clientId: c.id, legacyClientName: "" }));
+    } else if (target === "order") {
+      setOrderForm((f) => ({
+        ...f,
+        clientId: c.id,
+        city: f.city || c.city,
+        branch: c.branch || f.branch,
+      }));
+    } else if (target === "ticket") {
+      setTicketForm((f) => ({ ...f, clientId: c.id }));
+    }
+  }
+
+  async function handleDeleteClient(c: CrmClient) {
+    if (!window.confirm(`Delete client "${c.name}" (${c.phone})?`)) return;
+    setError("");
+    const res = await fetch(`/api/crm/clients?id=${encodeURIComponent(c.id)}`, {
       method: "DELETE",
     });
-    setClients((prev) => prev.filter((c) => c.id !== id));
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || "Failed to delete client");
+      return;
+    }
+    setClients((prev) => prev.filter((x) => x.id !== c.id));
+  }
+
+  // Quote a lead: links (or creates) its client record first, without marking the lead won.
+  async function handleQuoteLead(lead: CrmLead) {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch("/api/crm/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId: lead.id, mode: "link" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        client?: CrmClient;
+        error?: string;
+      };
+      if (!res.ok || !data.client) {
+        setError(data.error || "Could not create a client for this lead");
+        return;
+      }
+      const client = data.client;
+      setClients((prev) => (prev.some((c) => c.id === client.id) ? prev : [client, ...prev]));
+      setActiveLead(null);
+      selectTab("quotes");
+      openQuoteDrawer();
+      setQuoteForm((f) => ({ ...f, clientId: client.id, leadId: lead.id, legacyClientName: "" }));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleConvertLeadToClient(lead: CrmLead) {
@@ -926,6 +1018,15 @@ export default function CrmDashboard() {
   const openTickets = tickets.filter((t) => t.status !== "resolved").length;
   const activeOrdersValue = orders.reduce((acc, o) => acc + o.totalAmount, 0);
 
+  const clientById = new Map(clients.map((c) => [c.id, c]));
+  const quoteClient = clientById.get(quoteForm.clientId) ?? null;
+  const historyClient = historyClientId ? clientById.get(historyClientId) ?? null : null;
+  const clientHistory = (id: string) => ({
+    quotations: quotations.filter((x) => x.clientId === id),
+    orders: orders.filter((x) => x.clientId === id),
+    tickets: tickets.filter((x) => x.clientId === id),
+  });
+
   const q = search.trim().toLowerCase();
   const filteredLeads = leads.filter(
     (l) =>
@@ -939,6 +1040,7 @@ export default function CrmDashboard() {
     (o) =>
       !q ||
       o.clientName.toLowerCase().includes(q) ||
+      o.phone.includes(q) ||
       o.orderNumber.toLowerCase().includes(q) ||
       o.screenSpec.toLowerCase().includes(q)
   );
@@ -946,6 +1048,7 @@ export default function CrmDashboard() {
     (t) =>
       !q ||
       t.clientName.toLowerCase().includes(q) ||
+      (clientById.get(t.clientId)?.phone ?? "").includes(q) ||
       t.ticketNumber.toLowerCase().includes(q) ||
       t.siteLocation.toLowerCase().includes(q)
   );
@@ -1566,6 +1669,7 @@ export default function CrmDashboard() {
                       <th className="py-3.5 px-4">Contact</th>
                       <th className="py-3.5 px-4">City &amp; Branch</th>
                       <th className="py-3.5 px-4">GSTIN</th>
+                      <th className="py-3.5 px-4">History</th>
                       <th className="py-3.5 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1588,6 +1692,23 @@ export default function CrmDashboard() {
                           {c.gstin || "—"}
                         </td>
                         <td className="py-3.5 px-4">
+                          {(() => {
+                            const h = clientHistory(c.id);
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setHistoryClientId(c.id)}
+                                className="text-left text-[11px] leading-relaxed hover:text-t-accent cursor-pointer"
+                                title="View everything sent to this client"
+                              >
+                                <span className="font-semibold">{h.quotations.length}</span> Quotes •{" "}
+                                <span className="font-semibold">{h.orders.length}</span> Orders •{" "}
+                                <span className="font-semibold">{h.tickets.length}</span> Tickets
+                              </button>
+                            );
+                          })()}
+                        </td>
+                        <td className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
@@ -1600,15 +1721,9 @@ export default function CrmDashboard() {
                             <button
                               type="button"
                               onClick={() => {
-                                setQuoteForm((q) => ({
-                                  ...q,
-                                  clientName: c.name,
-                                  company: c.company,
-                                  phone: c.phone,
-                                }));
                                 selectTab("quotes");
-                                setEditingQuoteId(null);
-                                setQuoteDrawerOpen(true);
+                                openQuoteDrawer();
+                                setQuoteForm((q) => ({ ...q, clientId: c.id }));
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-t-accent/40 bg-t-accent/10 px-2.5 py-1 text-[11px] font-semibold text-t-accent hover:bg-t-accent hover:text-white transition cursor-pointer"
                             >
@@ -1619,12 +1734,11 @@ export default function CrmDashboard() {
                               onClick={() => {
                                 setOrderForm((o) => ({
                                   ...o,
-                                  clientName: c.name,
-                                  company: c.company,
-                                  phone: c.phone,
+                                  clientId: c.id,
                                   city: c.city,
                                   branch: c.branch,
                                 }));
+                                setOrderError("");
                                 selectTab("orders");
                                 setShowOrderForm(true);
                               }}
@@ -1634,7 +1748,7 @@ export default function CrmDashboard() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteClient(c.id)}
+                              onClick={() => handleDeleteClient(c)}
                               className="p-1.5 rounded-lg border border-t-border text-t-muted hover:text-red-400 hover:border-red-400/50 cursor-pointer"
                               title="Delete client"
                             >
@@ -1646,7 +1760,7 @@ export default function CrmDashboard() {
                     ))}
                     {filteredClients.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-12 text-center text-xs text-t-muted">
+                        <td colSpan={6} className="py-12 text-center text-xs text-t-muted">
                           No clients yet. Click &quot;+ Add Client&quot; or convert a Lead from the Leads Pipeline!
                         </td>
                       </tr>
@@ -1655,125 +1769,6 @@ export default function CrmDashboard() {
                 </table>
               </div>
 
-              {clientDrawerOpen && (
-                <div
-                  onClick={() => setClientDrawerOpen(false)}
-                  className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end"
-                >
-                  <form
-                    onSubmit={handleSaveClient}
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-md bg-t-card border-l border-t-border h-full overflow-y-auto p-6 space-y-4 shadow-2xl"
-                  >
-                    <div className="flex items-center justify-between border-b border-t-border pb-4">
-                      <div>
-                        <h2 className="text-base font-bold flex items-center gap-2">
-                          <Building2 className="h-4 w-4 text-t-accent" />
-                          {editingClientId ? "Edit Client" : "Add New Client"}
-                        </h2>
-                        <p className="text-[11px] text-t-muted">
-                          Store billing details, GSTIN, site address &amp; notes
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setClientDrawerOpen(false)}
-                        className="p-1.5 rounded-lg text-t-muted hover:text-t-text cursor-pointer"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="space-y-3 text-xs">
-                      <input
-                        required
-                        placeholder="Client Name *"
-                        value={clientForm.name}
-                        onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                      />
-                      <input
-                        placeholder="Company / Organization"
-                        value={clientForm.company}
-                        onChange={(e) => setClientForm({ ...clientForm, company: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                      />
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <input
-                          required
-                          placeholder="Phone *"
-                          value={clientForm.phone}
-                          onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
-                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                        />
-                        <input
-                          type="email"
-                          placeholder="Email"
-                          value={clientForm.email}
-                          onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
-                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <input
-                          placeholder="City"
-                          value={clientForm.city}
-                          onChange={(e) => setClientForm({ ...clientForm, city: e.target.value })}
-                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                        />
-                        <select
-                          value={clientForm.branch}
-                          onChange={(e) => setClientForm({ ...clientForm, branch: e.target.value })}
-                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                        >
-                          {BRANCH_LOCATIONS.map((b) => (
-                            <option key={b} value={b}>
-                              {b}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <input
-                        placeholder="GSTIN (Optional)"
-                        value={clientForm.gstin}
-                        onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5 font-mono uppercase"
-                      />
-                      <textarea
-                        rows={2}
-                        placeholder="Billing / Site Address"
-                        value={clientForm.address}
-                        onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                      />
-                      <textarea
-                        rows={2}
-                        placeholder="Notes"
-                        value={clientForm.notes}
-                        onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
-                      />
-                    </div>
-
-                    <div className="flex gap-2 pt-3 border-t border-t-border">
-                      <button
-                        type="button"
-                        onClick={() => setClientDrawerOpen(false)}
-                        className="rounded-lg border border-t-border px-4 py-2.5 text-xs font-semibold hover:border-t-accent cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="flex-1 rounded-lg bg-t-accent py-2.5 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        {saving ? "Saving..." : editingClientId ? "Update Client" : "Save Client"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )}
             </div>
           )}
 
@@ -1815,9 +1810,14 @@ export default function CrmDashboard() {
                           </td>
                           <td className="py-3.5 px-4">
                             <p className="font-bold text-t-text">{q.clientName}</p>
-                            <p className="text-[11px] text-t-muted">
-                              {q.company || q.phone || "—"}
+                            <p className="text-[11px] text-t-muted font-mono">
+                              {[q.phone, q.company].filter(Boolean).join(" • ") || "—"}
                             </p>
+                            {!q.clientId && (
+                              <span className="text-[10px] text-amber-400" title="Edit this quote and select a client to link it">
+                                Not linked to a client
+                              </span>
+                            )}
                           </td>
                           <td className="py-3.5 px-4">
                             <p className="font-medium text-t-text">{q.productName}</p>
@@ -1941,27 +1941,28 @@ export default function CrmDashboard() {
                   <p className="text-[11px] font-bold uppercase tracking-wider text-t-muted">
                     Client Details
                   </p>
+                  {quoteError && (
+                    <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-400">
+                      {quoteError}
+                    </div>
+                  )}
+                  {quoteForm.legacyClientName && !quoteForm.clientId && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-400">
+                      This old quote was saved for &quot;{quoteForm.legacyClientName}&quot; before the client
+                      link existed. Select the matching client (or add a new one) to save it.
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
+                    <ClientSelect
                       required
-                      placeholder="Client Name *"
-                      value={quoteForm.clientName}
-                      onChange={(e) => setQuoteForm({ ...quoteForm, clientName: e.target.value })}
-                      className="rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs"
-                    />
-                    <input
-                      placeholder="Phone"
-                      value={quoteForm.phone}
-                      onChange={(e) => setQuoteForm({ ...quoteForm, phone: e.target.value })}
-                      className="rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      placeholder="Company Name"
-                      value={quoteForm.company}
-                      onChange={(e) => setQuoteForm({ ...quoteForm, company: e.target.value })}
-                      className="rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs"
+                      clients={clients}
+                      value={quoteForm.clientId}
+                      onChange={(c) =>
+                        setQuoteForm({ ...quoteForm, clientId: c?.id ?? "", legacyClientName: c ? "" : quoteForm.legacyClientName })
+                      }
+                      onCreateNew={(name) =>
+                        openClientDrawer(undefined, "quote", name || quoteForm.legacyClientName)
+                      }
                     />
                     <select
                       value={quoteForm.status}
@@ -2250,10 +2251,12 @@ export default function CrmDashboard() {
                               Prepared For
                             </p>
                             <p className="font-bold text-zinc-900">
-                              {quoteForm.clientName || "Client Name"}
+                              {quoteClient?.name || "Select a client"}
                             </p>
                             <p className="text-[11px] text-zinc-500">
-                              {quoteForm.company || quoteForm.phone || "Company / Phone"}
+                              {quoteClient
+                                ? [quoteClient.company, quoteClient.phone].filter(Boolean).join(" • ")
+                                : "Company / Phone"}
                             </p>
                           </div>
                           <div className="text-right">
@@ -2353,7 +2356,10 @@ export default function CrmDashboard() {
                   Showing {filteredOrders.length} of {orders.length} production orders
                 </p>
                 <button
-                  onClick={() => setShowOrderForm(true)}
+                  onClick={() => {
+                    setOrderError("");
+                    setShowOrderForm(true);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-t-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -2392,7 +2398,12 @@ export default function CrmDashboard() {
                             )}
                             <div>
                               <p className="font-bold text-t-text">{o.clientName}</p>
-                              <p className="text-[11px] text-t-muted">{o.city || "India"}</p>
+                              <p className="text-[11px] text-t-muted font-mono">
+                                {[o.phone, o.city || "India"].filter(Boolean).join(" • ")}
+                              </p>
+                              {!o.clientId && (
+                                <span className="text-[10px] text-amber-400">Not linked to a client</span>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -2460,12 +2471,24 @@ export default function CrmDashboard() {
                     </div>
 
                     <div className="space-y-3 text-xs">
-                      <input
+                      {orderError && (
+                        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-400">
+                          {orderError}
+                        </div>
+                      )}
+                      <ClientSelect
                         required
-                        placeholder="Client Name *"
-                        value={orderForm.clientName}
-                        onChange={(e) => setOrderForm({ ...orderForm, clientName: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        clients={clients}
+                        value={orderForm.clientId}
+                        onChange={(c) =>
+                          setOrderForm({
+                            ...orderForm,
+                            clientId: c?.id ?? "",
+                            city: c?.city || orderForm.city,
+                            branch: c?.branch || orderForm.branch,
+                          })
+                        }
+                        onCreateNew={(name) => openClientDrawer(undefined, "order", name)}
                       />
                       <input
                         required
@@ -2554,7 +2577,10 @@ export default function CrmDashboard() {
                   {openTickets} open • {filteredTickets.length} total tickets
                 </p>
                 <button
-                  onClick={() => setShowTicketForm(true)}
+                  onClick={() => {
+                    setTicketError("");
+                    setShowTicketForm(true);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-t-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -2594,7 +2620,14 @@ export default function CrmDashboard() {
                             )}
                             <div>
                               <p className="font-bold text-t-text">{t.clientName}</p>
-                              <p className="text-[11px] text-t-muted">{t.siteLocation || "On-site"}</p>
+                              <p className="text-[11px] text-t-muted">
+                                {[clientById.get(t.clientId)?.phone, t.siteLocation || "On-site"]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </p>
+                              {!t.clientId && (
+                                <span className="text-[10px] text-amber-400">Not linked to a client</span>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -2667,12 +2700,25 @@ export default function CrmDashboard() {
                     </div>
 
                     <div className="space-y-3 text-xs">
-                      <input
+                      {ticketError && (
+                        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-400">
+                          {ticketError}
+                        </div>
+                      )}
+                      <ClientSelect
                         required
-                        placeholder="Client Name *"
-                        value={ticketForm.clientName}
-                        onChange={(e) => setTicketForm({ ...ticketForm, clientName: e.target.value })}
-                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        clients={clients}
+                        value={ticketForm.clientId}
+                        onChange={(c) =>
+                          setTicketForm({
+                            ...ticketForm,
+                            clientId: c?.id ?? "",
+                            siteLocation:
+                              ticketForm.siteLocation ||
+                              (c ? [c.address, c.city].filter(Boolean).join(", ") : ""),
+                          })
+                        }
+                        onCreateNew={(name) => openClientDrawer(undefined, "ticket", name)}
                       />
                       <input
                         placeholder="Site Location"
@@ -3273,17 +3319,8 @@ export default function CrmDashboard() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setQuoteForm((q) => ({
-                              ...q,
-                              clientName: activeLead.clientName,
-                              company: activeLead.company,
-                              phone: activeLead.phone,
-                            }));
-                            setActiveLead(null);
-                            selectTab("quotes");
-                            setQuoteDrawerOpen(true);
-                          }}
+                          disabled={saving}
+                          onClick={() => handleQuoteLead(activeLead)}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-t-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
                         >
                           <Calculator className="h-3.5 w-3.5" />
@@ -3650,6 +3687,235 @@ export default function CrmDashboard() {
               </form>
             </div>
           )}
+
+          {/* ADD / EDIT CLIENT DRAWER (shared: opened from Clients tab and from every Client select) */}
+              {clientDrawerOpen && (
+                <div
+                  onClick={() => setClientDrawerOpen(false)}
+                  className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex justify-end"
+                >
+                  <form
+                    onSubmit={handleSaveClient}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md bg-t-card border-l border-t-border h-full overflow-y-auto p-6 space-y-4 shadow-2xl"
+                  >
+                    <div className="flex items-center justify-between border-b border-t-border pb-4">
+                      <div>
+                        <h2 className="text-base font-bold flex items-center gap-2">
+                          <Building2 className="h-4 w-4 text-t-accent" />
+                          {editingClientId ? "Edit Client" : "Add New Client"}
+                        </h2>
+                        <p className="text-[11px] text-t-muted">
+                          Store billing details, GSTIN, site address &amp; notes
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setClientDrawerOpen(false)}
+                        className="p-1.5 rounded-lg text-t-muted hover:text-t-text cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {clientFormError && (
+                      <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-400">
+                        {clientFormError}
+                      </div>
+                    )}
+
+                    <div className="space-y-3 text-xs">
+                      <input
+                        required
+                        placeholder="Client Name *"
+                        value={clientForm.name}
+                        onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
+                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                      />
+                      <input
+                        placeholder="Company / Organization"
+                        value={clientForm.company}
+                        onChange={(e) => setClientForm({ ...clientForm, company: e.target.value })}
+                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                      />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <input
+                          required
+                          placeholder="Phone *"
+                          value={clientForm.phone}
+                          onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
+                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        />
+                        <input
+                          type="email"
+                          placeholder="Email"
+                          value={clientForm.email}
+                          onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <input
+                          placeholder="City"
+                          value={clientForm.city}
+                          onChange={(e) => setClientForm({ ...clientForm, city: e.target.value })}
+                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        />
+                        <select
+                          value={clientForm.branch}
+                          onChange={(e) => setClientForm({ ...clientForm, branch: e.target.value })}
+                          className="rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                        >
+                          {BRANCH_LOCATIONS.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <input
+                        placeholder="GSTIN (Optional)"
+                        value={clientForm.gstin}
+                        onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
+                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5 font-mono uppercase"
+                      />
+                      <textarea
+                        rows={2}
+                        placeholder="Billing / Site Address"
+                        value={clientForm.address}
+                        onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
+                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                      />
+                      <textarea
+                        rows={2}
+                        placeholder="Notes"
+                        value={clientForm.notes}
+                        onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
+                        className="w-full rounded-lg border border-t-border bg-t-surface px-3 py-2.5"
+                      />
+                    </div>
+
+                    <div className="flex gap-2 pt-3 border-t border-t-border">
+                      <button
+                        type="button"
+                        onClick={() => setClientDrawerOpen(false)}
+                        className="rounded-lg border border-t-border px-4 py-2.5 text-xs font-semibold hover:border-t-accent cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="flex-1 rounded-lg bg-t-accent py-2.5 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        {saving ? "Saving..." : editingClientId ? "Update Client" : "Save Client"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {/* CLIENT HISTORY: everything sent to one client */}
+              {historyClient && (() => {
+                const h = clientHistory(historyClient.id);
+                return (
+                  <div
+                    onClick={() => setHistoryClientId(null)}
+                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end"
+                  >
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-xl bg-t-card border-l border-t-border h-full overflow-y-auto p-6 space-y-5 shadow-2xl"
+                    >
+                      <div className="flex items-start justify-between border-b border-t-border pb-4">
+                        <div>
+                          <h2 className="text-base font-bold flex items-center gap-2">
+                            <Building2 className="h-4 w-4 text-t-accent" />
+                            {historyClient.name}
+                          </h2>
+                          <p className="text-[11px] text-t-muted font-mono">
+                            {historyClient.phone}
+                            {historyClient.company ? ` • ${historyClient.company}` : ""}
+                            {historyClient.city ? ` • ${historyClient.city}` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryClientId(null)}
+                          className="p-1.5 rounded-lg text-t-muted hover:text-t-text cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-t-muted">
+                          Quotations ({h.quotations.length})
+                        </p>
+                        {h.quotations.map((x) => (
+                          <div key={x.id} className="flex items-center justify-between gap-3 rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-mono font-semibold text-t-accent">{x.quoteNumber}</p>
+                              <p className="text-[11px] text-t-muted truncate">
+                                {x.productName} • {new Date(x.createdAt).toLocaleDateString("en-IN")}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono font-bold">{INR(x.totalAmount)}</span>
+                              <span className="rounded-full border border-t-border px-2 py-0.5 text-[10px] uppercase">{x.status}</span>
+                              <Link href={`/quote/${x.id}`} target="_blank" className="p-1 text-t-muted hover:text-t-accent" title="Open PDF">
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </Link>
+                            </div>
+                          </div>
+                        ))}
+                        {h.quotations.length === 0 && <p className="text-[11px] text-t-muted">No quotations sent yet.</p>}
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-t-muted">
+                          Production Orders ({h.orders.length})
+                        </p>
+                        {h.orders.map((x) => (
+                          <div key={x.id} className="flex items-center justify-between gap-3 rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-mono font-semibold text-t-accent">{x.orderNumber}</p>
+                              <p className="text-[11px] text-t-muted truncate">
+                                {x.screenSpec} • {new Date(x.createdAt).toLocaleDateString("en-IN")}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-mono font-bold">{INR(x.totalAmount)}</p>
+                              <p className="text-[10px] uppercase text-t-muted">{x.stage.replace("_", " ")}</p>
+                            </div>
+                          </div>
+                        ))}
+                        {h.orders.length === 0 && <p className="text-[11px] text-t-muted">No orders yet.</p>}
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-t-muted">
+                          Service / AMC Tickets ({h.tickets.length})
+                        </p>
+                        {h.tickets.map((x) => (
+                          <div key={x.id} className="flex items-center justify-between gap-3 rounded-lg border border-t-border bg-t-surface px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-mono font-semibold text-t-accent">{x.ticketNumber}</p>
+                              <p className="text-[11px] text-t-muted truncate">
+                                {x.issueType} • {x.siteLocation || "On-site"} • {new Date(x.createdAt).toLocaleDateString("en-IN")}
+                              </p>
+                            </div>
+                            <span className="rounded-full border border-t-border px-2 py-0.5 text-[10px] uppercase shrink-0">
+                              {x.status.replace("_", " ")}
+                            </span>
+                          </div>
+                        ))}
+                        {h.tickets.length === 0 && <p className="text-[11px] text-t-muted">No tickets yet.</p>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
         </main>
       </div>
     </div>

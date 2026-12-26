@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
 import {
   createOrder,
+  getClientById,
   listOrders,
   updateOrder,
   type OrderStage,
@@ -21,18 +22,26 @@ export async function POST(req: Request) {
   }
   try {
     const body = await req.json();
-    if (!body.clientName?.trim() || !body.screenSpec?.trim()) {
+    if (!body.screenSpec?.trim()) {
       return NextResponse.json(
-        { error: "Client name and screen spec are required" },
+        { error: "Screen spec is required" },
+        { status: 400 }
+      );
+    }
+    const client = await getClientById(String(body.clientId ?? ""));
+    if (!client) {
+      return NextResponse.json(
+        { error: "Please select a client from the Clients directory" },
         { status: 400 }
       );
     }
     const order = await createOrder({
-      clientName: body.clientName,
-      company: body.company ?? "",
-      phone: body.phone ?? "",
-      city: body.city ?? "",
-      branch: body.branch ?? "Nagpur Head Office",
+      clientId: client.id,
+      clientName: client.name,
+      company: client.company,
+      phone: client.phone,
+      city: body.city?.trim() || client.city,
+      branch: body.branch || client.branch || "Nagpur Head Office",
       screenSpec: body.screenSpec,
       totalAmount: Number(body.totalAmount ?? 0),
       paidAmount: Number(body.paidAmount ?? 0),

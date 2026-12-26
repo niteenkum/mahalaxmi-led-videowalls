@@ -87,6 +87,8 @@ export interface CrmQuotation {
   id: string;
   quoteNumber: string;
   leadId: string;
+  /** FK -> crm_clients.id. Empty only for legacy rows that could not be matched. */
+  clientId: string;
   clientName: string;
   company: string;
   phone: string;
@@ -110,6 +112,8 @@ export interface CrmQuotation {
 export interface CrmOrder {
   id: string;
   orderNumber: string;
+  /** FK -> crm_clients.id. Empty only for legacy rows that could not be matched. */
+  clientId: string;
   clientName: string;
   company: string;
   phone: string;
@@ -127,6 +131,8 @@ export interface CrmOrder {
 export interface CrmTicket {
   id: string;
   ticketNumber: string;
+  /** FK -> crm_clients.id. Empty only for legacy rows that could not be matched. */
+  clientId: string;
   clientName: string;
   siteLocation: string;
   screenModel: string;
@@ -147,10 +153,25 @@ function getSql() {
   return neon(url);
 }
 
-let crmTablesEnsured = false;
+let crmTablesPromise: Promise<void> | null = null;
 
-export async function ensureCrmTables(): Promise<void> {
-  if (crmTablesEnsured) return;
+/** Runs schema setup once per server instance, even when many requests arrive in parallel. */
+export function ensureCrmTables(): Promise<void> {
+  if (!crmTablesPromise) {
+    crmTablesPromise = runCrmMigrations().catch((err) => {
+      crmTablesPromise = null;
+      throw err;
+    });
+  }
+  return crmTablesPromise;
+}
+
+/** Last 10 digits of a phone number, so "+91 98765-43210" and "9876543210" match. */
+export function normalizePhone(phone: string): string {
+  return phone.replace(/\D/g, "").slice(-10);
+}
+
+async function runCrmMigrations(): Promise<void> {
   const sql = getSql();
 
   await sql`
@@ -340,7 +361,48 @@ export async function ensureCrmTables(): Promise<void> {
     )
   `;
 
-  crmTablesEnsured = true;
+  // Client relation: every quotation / order / ticket points at a client record.
+  // ON DELETE RESTRICT so a client with history can never be silently removed.
+  await sql`ALTER TABLE crm_quotations ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES crm_clients(id) ON DELETE RESTRICT`;
+  await sql`ALTER TABLE crm_orders ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES crm_clients(id) ON DELETE RESTRICT`;
+  await sql`ALTER TABLE crm_tickets ADD COLUMN IF NOT EXISTS client_id TEXT REFERENCES crm_clients(id) ON DELETE RESTRICT`;
+  await sql`CREATE INDEX IF NOT EXISTS crm_quotations_client_id_idx ON crm_quotations (client_id)`;
+  await sql`CREATE INDEX IF NOT EXISTS crm_orders_client_id_idx ON crm_orders (client_id)`;
+  await sql`CREATE INDEX IF NOT EXISTS crm_tickets_client_id_idx ON crm_tickets (client_id)`;
+
+  // Backfill legacy rows (saved before the relation existed). Only link when the
+  // match is unambiguous: exactly one client for that lead / phone / name.
+  await sql`
+    UPDATE crm_quotations q SET client_id = c.id
+    FROM crm_clients c
+    WHERE q.client_id IS NULL AND q.lead_id <> '' AND c.source_lead_id = q.lead_id
+      AND (SELECT COUNT(*) FROM crm_clients c2 WHERE c2.source_lead_id = q.lead_id) = 1
+  `;
+  await sql`
+    UPDATE crm_quotations q SET client_id = c.id
+    FROM crm_clients c
+    WHERE q.client_id IS NULL
+      AND length(regexp_replace(q.phone, '[^0-9]', '', 'g')) >= 10
+      AND right(regexp_replace(c.phone, '[^0-9]', '', 'g'), 10) = right(regexp_replace(q.phone, '[^0-9]', '', 'g'), 10)
+      AND (SELECT COUNT(*) FROM crm_clients c2
+           WHERE right(regexp_replace(c2.phone, '[^0-9]', '', 'g'), 10) = right(regexp_replace(q.phone, '[^0-9]', '', 'g'), 10)) = 1
+  `;
+  await sql`
+    UPDATE crm_orders o SET client_id = c.id
+    FROM crm_clients c
+    WHERE o.client_id IS NULL
+      AND length(regexp_replace(o.phone, '[^0-9]', '', 'g')) >= 10
+      AND right(regexp_replace(c.phone, '[^0-9]', '', 'g'), 10) = right(regexp_replace(o.phone, '[^0-9]', '', 'g'), 10)
+      AND (SELECT COUNT(*) FROM crm_clients c2
+           WHERE right(regexp_replace(c2.phone, '[^0-9]', '', 'g'), 10) = right(regexp_replace(o.phone, '[^0-9]', '', 'g'), 10)) = 1
+  `;
+  await sql`
+    UPDATE crm_tickets t SET client_id = c.id
+    FROM crm_clients c
+    WHERE t.client_id IS NULL
+      AND lower(trim(c.name)) = lower(trim(t.client_name))
+      AND (SELECT COUNT(*) FROM crm_clients c2 WHERE lower(trim(c2.name)) = lower(trim(t.client_name))) = 1
+  `;
 }
 
 /* ---------- LEADS ---------- */
@@ -442,6 +504,7 @@ function mapQuotationRow(r: Record<string, unknown>): CrmQuotation {
     id: String(r.id),
     quoteNumber: String(r.quote_number),
     leadId: String(r.lead_id ?? ""),
+    clientId: String(r.client_id ?? ""),
     clientName: String(r.client_name),
     company: String(r.company ?? ""),
     phone: String(r.phone ?? ""),
@@ -480,11 +543,11 @@ export async function createQuotation(
   const itemsJson = JSON.stringify(input.items ?? []);
   const rows = await sql`
     INSERT INTO crm_quotations (
-      id, quote_number, lead_id, client_name, company, phone, product_id, product_name,
+      id, quote_number, lead_id, client_id, client_name, company, phone, product_id, product_name,
       width_ft, height_ft, area_sqft, rate_per_sqft, processor_cost, structure_cost,
       installation_cost, subtotal, gst_amount, total_amount, status, items_json
     ) VALUES (
-      ${id}, ${quoteNumber}, ${input.leadId}, ${input.clientName.trim()}, ${input.company.trim()},
+      ${id}, ${quoteNumber}, ${input.leadId}, ${input.clientId || null}, ${input.clientName.trim()}, ${input.company.trim()},
       ${input.phone.trim()}, ${input.productId}, ${input.productName},
       ${input.widthFt}, ${input.heightFt}, ${input.areaSqFt}, ${input.ratePerSqFt},
       ${input.processorCost}, ${input.structureCost}, ${input.installationCost},
@@ -504,6 +567,7 @@ export async function updateQuotation(
   const itemsJson = JSON.stringify(input.items ?? []);
   const rows = await sql`
     UPDATE crm_quotations SET
+      client_id = ${input.clientId || null},
       client_name = ${input.clientName.trim()},
       company = ${input.company.trim()},
       phone = ${input.phone.trim()},
@@ -558,46 +622,14 @@ export async function listOrders(): Promise<CrmOrder[]> {
   await ensureCrmTables();
   const sql = getSql();
   const rows = await sql`SELECT * FROM crm_orders ORDER BY created_at DESC`;
-  return rows.map((r) => ({
-    id: String(r.id),
-    orderNumber: String(r.order_number),
-    clientName: String(r.client_name),
-    company: String(r.company ?? ""),
-    phone: String(r.phone ?? ""),
-    city: String(r.city ?? ""),
-    branch: String(r.branch ?? "Nagpur Head Office"),
-    screenSpec: String(r.screen_spec),
-    totalAmount: Number(r.total_amount ?? 0),
-    paidAmount: Number(r.paid_amount ?? 0),
-    stage: (r.stage as OrderStage) ?? "advance_paid",
-    deliveryDate: String(r.delivery_date ?? ""),
-    photoUrl: String(r.photo_url ?? ""),
-    createdAt: new Date(String(r.created_at)).toISOString(),
-  }));
+  return rows.map((r) => mapOrderRow(r as Record<string, unknown>));
 }
 
-export async function createOrder(
-  input: Omit<CrmOrder, "id" | "orderNumber" | "createdAt">
-): Promise<CrmOrder> {
-  await ensureCrmTables();
-  const sql = getSql();
-  const id = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const orderNumber = `MV-ORD-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
-  const rows = await sql`
-    INSERT INTO crm_orders (
-      id, order_number, client_name, company, phone, city, branch, screen_spec,
-      total_amount, paid_amount, stage, delivery_date, photo_url
-    ) VALUES (
-      ${id}, ${orderNumber}, ${input.clientName.trim()}, ${input.company.trim()},
-      ${input.phone.trim()}, ${input.city.trim()}, ${input.branch}, ${input.screenSpec.trim()},
-      ${input.totalAmount}, ${input.paidAmount}, ${input.stage}, ${input.deliveryDate}, ${input.photoUrl ?? ""}
-    )
-    RETURNING *
-  `;
-  const r = rows[0];
+function mapOrderRow(r: Record<string, unknown>): CrmOrder {
   return {
     id: String(r.id),
     orderNumber: String(r.order_number),
+    clientId: String(r.client_id ?? ""),
     clientName: String(r.client_name),
     company: String(r.company ?? ""),
     phone: String(r.phone ?? ""),
@@ -611,6 +643,27 @@ export async function createOrder(
     photoUrl: String(r.photo_url ?? ""),
     createdAt: new Date(String(r.created_at)).toISOString(),
   };
+}
+
+export async function createOrder(
+  input: Omit<CrmOrder, "id" | "orderNumber" | "createdAt">
+): Promise<CrmOrder> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const id = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const orderNumber = `MV-ORD-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+  const rows = await sql`
+    INSERT INTO crm_orders (
+      id, order_number, client_id, client_name, company, phone, city, branch, screen_spec,
+      total_amount, paid_amount, stage, delivery_date, photo_url
+    ) VALUES (
+      ${id}, ${orderNumber}, ${input.clientId || null}, ${input.clientName.trim()}, ${input.company.trim()},
+      ${input.phone.trim()}, ${input.city.trim()}, ${input.branch}, ${input.screenSpec.trim()},
+      ${input.totalAmount}, ${input.paidAmount}, ${input.stage}, ${input.deliveryDate}, ${input.photoUrl ?? ""}
+    )
+    RETURNING *
+  `;
+  return mapOrderRow(rows[0] as Record<string, unknown>);
 }
 
 export async function updateOrder(
@@ -641,44 +694,14 @@ export async function listTickets(): Promise<CrmTicket[]> {
   await ensureCrmTables();
   const sql = getSql();
   const rows = await sql`SELECT * FROM crm_tickets ORDER BY created_at DESC`;
-  return rows.map((r) => ({
-    id: String(r.id),
-    ticketNumber: String(r.ticket_number),
-    clientName: String(r.client_name),
-    siteLocation: String(r.site_location ?? ""),
-    screenModel: String(r.screen_model ?? ""),
-    issueType: (r.issue_type as CrmTicket["issueType"]) ?? "AMC Visit",
-    priority: (r.priority as CrmTicket["priority"]) ?? "medium",
-    status: (r.status as TicketStatus) ?? "open",
-    assignedEngineer: String(r.assigned_engineer ?? ""),
-    notes: String(r.notes ?? ""),
-    photoUrl: String(r.photo_url ?? ""),
-    createdAt: new Date(String(r.created_at)).toISOString(),
-  }));
+  return rows.map((r) => mapTicketRow(r as Record<string, unknown>));
 }
 
-export async function createTicket(
-  input: Omit<CrmTicket, "id" | "ticketNumber" | "createdAt">
-): Promise<CrmTicket> {
-  await ensureCrmTables();
-  const sql = getSql();
-  const id = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const ticketNumber = `MV-AMC-${String(Date.now()).slice(-4)}`;
-  const rows = await sql`
-    INSERT INTO crm_tickets (
-      id, ticket_number, client_name, site_location, screen_model, issue_type,
-      priority, status, assigned_engineer, notes, photo_url
-    ) VALUES (
-      ${id}, ${ticketNumber}, ${input.clientName.trim()}, ${input.siteLocation.trim()},
-      ${input.screenModel.trim()}, ${input.issueType}, ${input.priority},
-      ${input.status}, ${input.assignedEngineer.trim()}, ${input.notes.trim()}, ${input.photoUrl ?? ""}
-    )
-    RETURNING *
-  `;
-  const r = rows[0];
+function mapTicketRow(r: Record<string, unknown>): CrmTicket {
   return {
     id: String(r.id),
     ticketNumber: String(r.ticket_number),
+    clientId: String(r.client_id ?? ""),
     clientName: String(r.client_name),
     siteLocation: String(r.site_location ?? ""),
     screenModel: String(r.screen_model ?? ""),
@@ -690,6 +713,27 @@ export async function createTicket(
     photoUrl: String(r.photo_url ?? ""),
     createdAt: new Date(String(r.created_at)).toISOString(),
   };
+}
+
+export async function createTicket(
+  input: Omit<CrmTicket, "id" | "ticketNumber" | "createdAt">
+): Promise<CrmTicket> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const id = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const ticketNumber = `MV-AMC-${String(Date.now()).slice(-4)}`;
+  const rows = await sql`
+    INSERT INTO crm_tickets (
+      id, ticket_number, client_id, client_name, site_location, screen_model, issue_type,
+      priority, status, assigned_engineer, notes, photo_url
+    ) VALUES (
+      ${id}, ${ticketNumber}, ${input.clientId || null}, ${input.clientName.trim()}, ${input.siteLocation.trim()},
+      ${input.screenModel.trim()}, ${input.issueType}, ${input.priority},
+      ${input.status}, ${input.assignedEngineer.trim()}, ${input.notes.trim()}, ${input.photoUrl ?? ""}
+    )
+    RETURNING *
+  `;
+  return mapTicketRow(rows[0] as Record<string, unknown>);
 }
 
 export async function updateTicketStatus(id: string, status: TicketStatus): Promise<boolean> {
@@ -1102,11 +1146,52 @@ export async function listClients(): Promise<CrmClient[]> {
   return rows.map((r) => mapClientRow(r as Record<string, unknown>));
 }
 
+export async function getClientById(id: string): Promise<CrmClient | null> {
+  if (!id) return null;
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`SELECT * FROM crm_clients WHERE id = ${id} LIMIT 1`;
+  if (rows.length === 0) return null;
+  return mapClientRow(rows[0] as Record<string, unknown>);
+}
+
+/** Another client already using this phone number (last 10 digits), if any. */
+export async function findClientByPhone(
+  phone: string,
+  excludeId = ""
+): Promise<CrmClient | null> {
+  const key = normalizePhone(phone);
+  if (key.length < 10) return null;
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT * FROM crm_clients
+    WHERE right(regexp_replace(phone, '[^0-9]', '', 'g'), 10) = ${key} AND id <> ${excludeId}
+    ORDER BY created_at ASC
+    LIMIT 1
+  `;
+  if (rows.length === 0) return null;
+  return mapClientRow(rows[0] as Record<string, unknown>);
+}
+
+export class DuplicateClientPhoneError extends Error {
+  constructor(public existing: CrmClient) {
+    super(
+      `Phone ${existing.phone} is already saved for client "${existing.name}"${
+        existing.company ? ` (${existing.company})` : ""
+      }`
+    );
+    this.name = "DuplicateClientPhoneError";
+  }
+}
+
 export async function createClient(
   input: Omit<CrmClient, "id" | "createdAt">
 ): Promise<CrmClient> {
   await ensureCrmTables();
   const sql = getSql();
+  const duplicate = await findClientByPhone(input.phone);
+  if (duplicate) throw new DuplicateClientPhoneError(duplicate);
   const id = `cli_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const rows = await sql`
     INSERT INTO crm_clients (
@@ -1130,11 +1215,14 @@ export async function updateClient(
   const existing = await sql`SELECT * FROM crm_clients WHERE id = ${id} LIMIT 1`;
   if (existing.length === 0) return null;
   const cur = mapClientRow(existing[0] as Record<string, unknown>);
+  const nextPhone = (input.phone ?? cur.phone).trim();
+  const duplicate = await findClientByPhone(nextPhone, id);
+  if (duplicate) throw new DuplicateClientPhoneError(duplicate);
   const rows = await sql`
     UPDATE crm_clients SET
       name = ${(input.name ?? cur.name).trim()},
       company = ${(input.company ?? cur.company).trim()},
-      phone = ${(input.phone ?? cur.phone).trim()},
+      phone = ${nextPhone},
       email = ${(input.email ?? cur.email).trim()},
       city = ${(input.city ?? cur.city).trim()},
       address = ${(input.address ?? cur.address).trim()},
@@ -1147,27 +1235,66 @@ export async function updateClient(
   return mapClientRow(rows[0] as Record<string, unknown>);
 }
 
-export async function deleteClient(id: string): Promise<boolean> {
-  await ensureCrmTables();
-  const sql = getSql();
-  const rows = await sql`DELETE FROM crm_clients WHERE id = ${id} RETURNING id`;
-  return rows.length > 0;
+export interface ClientLinkCounts {
+  quotations: number;
+  orders: number;
+  tickets: number;
 }
 
-export async function convertLeadToClient(leadId: string): Promise<CrmClient | null> {
+export async function countClientLinks(id: string): Promise<ClientLinkCounts> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT
+      (SELECT COUNT(*) FROM crm_quotations WHERE client_id = ${id}) AS quotations,
+      (SELECT COUNT(*) FROM crm_orders WHERE client_id = ${id}) AS orders,
+      (SELECT COUNT(*) FROM crm_tickets WHERE client_id = ${id}) AS tickets
+  `;
+  const r = rows[0] ?? {};
+  return {
+    quotations: Number(r.quotations ?? 0),
+    orders: Number(r.orders ?? 0),
+    tickets: Number(r.tickets ?? 0),
+  };
+}
+
+/**
+ * Deletes a client only when nothing is linked to it, so the record of what was
+ * sent to whom is never lost.
+ */
+export async function deleteClient(
+  id: string
+): Promise<{ ok: true } | { ok: false; reason: "not_found" } | { ok: false; reason: "linked"; links: ClientLinkCounts }> {
+  await ensureCrmTables();
+  const sql = getSql();
+  const links = await countClientLinks(id);
+  if (links.quotations + links.orders + links.tickets > 0) {
+    return { ok: false, reason: "linked", links };
+  }
+  const rows = await sql`DELETE FROM crm_clients WHERE id = ${id} RETURNING id`;
+  return rows.length > 0 ? { ok: true } : { ok: false, reason: "not_found" };
+}
+
+/**
+ * Returns the client record for a lead, creating it if needed. Reuses an existing
+ * client already converted from this lead, or one with the same phone number.
+ * Does not change the lead's stage.
+ */
+export async function findOrCreateClientForLead(leadId: string): Promise<CrmClient | null> {
   await ensureCrmTables();
   const sql = getSql();
   const existing = await sql`
-    SELECT * FROM crm_clients WHERE source_lead_id = ${leadId} LIMIT 1
+    SELECT * FROM crm_clients WHERE source_lead_id = ${leadId} ORDER BY created_at ASC LIMIT 1
   `;
   if (existing.length > 0) {
-    await sql`UPDATE crm_leads SET stage = 'won' WHERE id = ${leadId}`;
     return mapClientRow(existing[0] as Record<string, unknown>);
   }
   const leadRows = await sql`SELECT * FROM crm_leads WHERE id = ${leadId} LIMIT 1`;
   if (leadRows.length === 0) return null;
   const l = leadRows[0];
-  const client = await createClient({
+  const samePhone = await findClientByPhone(String(l.phone ?? ""));
+  if (samePhone) return samePhone;
+  return createClient({
     name: String(l.client_name),
     company: String(l.company ?? ""),
     phone: String(l.phone ?? ""),
@@ -1177,8 +1304,14 @@ export async function convertLeadToClient(leadId: string): Promise<CrmClient | n
     gstin: "",
     branch: String(l.branch ?? "Nagpur Head Office"),
     sourceLeadId: leadId,
-    notes: String(l.requirement ?? l.notes ?? ""),
+    notes: String(l.requirement || l.notes || ""),
   });
+}
+
+export async function convertLeadToClient(leadId: string): Promise<CrmClient | null> {
+  const client = await findOrCreateClientForLead(leadId);
+  if (!client) return null;
+  const sql = getSql();
   await sql`UPDATE crm_leads SET stage = 'won' WHERE id = ${leadId}`;
   return client;
 }

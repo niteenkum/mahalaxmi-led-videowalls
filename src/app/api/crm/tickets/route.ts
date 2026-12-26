@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
 import {
   createTicket,
+  getClientById,
   listTickets,
   updateTicketStatus,
   type TicketStatus,
@@ -21,14 +22,16 @@ export async function POST(req: Request) {
   }
   try {
     const body = await req.json();
-    if (!body.clientName?.trim()) {
+    const client = await getClientById(String(body.clientId ?? ""));
+    if (!client) {
       return NextResponse.json(
-        { error: "Client name is required" },
+        { error: "Please select a client from the Clients directory" },
         { status: 400 }
       );
     }
     const ticket = await createTicket({
-      clientName: body.clientName,
+      clientId: client.id,
+      clientName: client.name,
       siteLocation: body.siteLocation ?? "",
       screenModel: body.screenModel ?? "",
       issueType: body.issueType ?? "AMC Visit",

@@ -3,6 +3,7 @@ import { isAdminAuthenticated } from "@/lib/adminAuth";
 import {
   createQuotation,
   deleteQuotation,
+  getClientById,
   listQuotations,
   updateQuotation,
   updateQuotationStatus,
@@ -26,17 +27,25 @@ export async function POST(req: Request) {
     const body = await req.json();
     const items: QuotationLineItem[] = Array.isArray(body.items) ? body.items : [];
     const first = items[0];
-    if (!body.clientName?.trim() || (!body.productId && !first?.productId)) {
+    if (!body.productId && !first?.productId) {
       return NextResponse.json(
-        { error: "Client name and at least one LED product are required" },
+        { error: "At least one LED product is required" },
+        { status: 400 }
+      );
+    }
+    const client = await getClientById(String(body.clientId ?? ""));
+    if (!client) {
+      return NextResponse.json(
+        { error: "Please select a client from the Clients directory" },
         { status: 400 }
       );
     }
     const quotation = await createQuotation({
       leadId: body.leadId ?? "",
-      clientName: body.clientName,
-      company: body.company ?? "",
-      phone: body.phone ?? "",
+      clientId: client.id,
+      clientName: client.name,
+      company: client.company,
+      phone: client.phone,
       productId: first?.productId ?? body.productId,
       productName:
         items.length > 1
@@ -79,11 +88,19 @@ export async function PATCH(req: Request) {
   }
   const items: QuotationLineItem[] = Array.isArray(body.items) ? body.items : [];
   const first = items[0];
+  const client = await getClientById(String(body.clientId ?? ""));
+  if (!client) {
+    return NextResponse.json(
+      { error: "Please select a client from the Clients directory" },
+      { status: 400 }
+    );
+  }
   const quotation = await updateQuotation(body.id, {
     leadId: body.leadId ?? "",
-    clientName: body.clientName,
-    company: body.company ?? "",
-    phone: body.phone ?? "",
+    clientId: client.id,
+    clientName: client.name,
+    company: client.company,
+    phone: client.phone,
     productId: first?.productId ?? body.productId ?? "",
     productName:
       items.length > 1
